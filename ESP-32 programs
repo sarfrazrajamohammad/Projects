@@ -1,0 +1,106 @@
+#include <WiFi.h>
+#include <WebServer.h>
+#include <WebSocketsServer.h>
+
+const char* ssid = "Test";
+const char* password = "password";
+
+WebServer server(80);
+WebSocketsServer webSocket(81);
+
+void handleRoot() {
+  String html = R"rawliteral(
+    <!DOCTYPE html>
+    <html>
+    <head>
+      <title>ESP32 Chat</title>
+      <style>
+        body { font-family: Arial; padding: 20px; }
+        #chat { border: 1px solid #ccc; height: 300px; overflow-y: scroll; padding: 10px; }
+        input { width: 70%; padding: 10px; }
+        button { padding: 10px; }
+      </style>
+    </head>
+    <body>
+      <h2>ESP32 Chat</h2>
+      <div id="chat"></div>
+      <input type="text" id="msg" placeholder="Type message here">
+      <button onclick="sendMsg()">Send</button>
+
+      <script>
+        const ws = new WebSocket('ws://' + location.hostname + ':81');
+
+        ws.onopen = () => {
+          addMessage("System: Connected to ESP32");
+        };
+
+        ws.onmessage = (event) => {
+          addMessage("ESP32: " + event.data);
+        };
+
+        function sendMsg() {
+          const msg = document.getElementById('msg').value;
+          ws.send(msg);
+          addMessage("You: " + msg);
+          document.getElementById('msg').value = "";
+        }
+
+        function addMessage(text) {
+          const chat = document.getElementById('chat');
+          chat.innerHTML += "<div>" + text + "</div>";
+          chat.scrollTop = chat.scrollHeight;
+        }
+      </script>
+    </body>
+    </html>
+  )rawliteral";
+
+  server.send(200, "text/html", html);
+}
+
+void onWebSocketEvent(uint8_t num, WStype_t type, uint8_t * payload, size_t length) {
+  if (type == WStype_TEXT) {
+    String msg = (char*)payload;
+
+    Serial.println("Phone -> ESP: " + msg);
+
+    // Send back to phone (reply)
+    webSocket.sendTXT(num, "ESP -> Received: " + msg);
+  }
+}
+
+void setup() {
+  Serial.begin(115200);
+
+  WiFi.begin(ssid, password);
+  while (WiFi.status() != WL_CONNECTED) {
+    delay(500);
+    Serial.print(".");
+  }
+
+  Serial.println("\nConnected!");
+  Serial.print("IP Address: ");
+  Serial.println(WiFi.localIP());
+
+  server.on("/", handleRoot);
+  server.begin();
+
+  webSocket.begin();
+  webSocket.onEvent(onWebSocketEvent);
+}
+
+void loop() {
+  server.handleClient();
+  webSocket.loop();
+
+ 
+  if (Serial.available() > 0) {
+    String serialMsg = Serial.readStringUntil('\n');
+
+    
+    Serial.println("ESP -> Phone: " + serialMsg);
+
+    
+    webSocket.broadcastTXT(serialMsg);
+  }
+}
